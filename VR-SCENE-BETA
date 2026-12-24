@@ -3,30 +3,31 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
-<title>VR сцена · Quest 3S стиль</title>
+<title>JobBot Kitchen · VR Box</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+  #app{position:fixed;inset:0;background:#000}
   canvas{display:block}
-  #top{position:fixed;top:10px;left:0;right:0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;z-index:5}
-  #walk{position:fixed;left:14px;bottom:14px;display:flex;flex-direction:column;gap:8px;z-index:5}
-  button{background:#1c2230cc;color:#fff;border:1px solid #3a4560;border-radius:12px;padding:12px 16px;font-size:15px;backdrop-filter:blur(6px)}
-  #walk button{width:64px;height:64px;font-size:24px;padding:0}
-  #exit{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:6;display:none;padding:6px 14px;font-size:13px;opacity:.5}
-  .stereo #top,.stereo #walk{display:none}
+  #top{position:absolute;top:10px;left:0;right:0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;z-index:5}
+  #info{position:absolute;bottom:8px;left:0;right:0;text-align:center;color:#9aa5c0;font-size:12px;z-index:5;pointer-events:none;padding:0 12px}
+  button{background:#1c2230cc;color:#fff;border:1px solid #3a4560;border-radius:12px;padding:11px 14px;font-size:14px}
+  #exit{position:absolute;top:6px;left:50%;transform:translateX(-50%);z-index:6;display:none;padding:6px 14px;font-size:13px;opacity:.5}
+  .stereo #top,.stereo #info{display:none}
   .stereo #exit{display:block}
 </style>
 </head>
 <body>
-<div id="top">
-  <button id="gyro">Гироскоп</button>
-  <button id="vr">VR-режим (телефон)</button>
-  <button id="center">Центр</button>
+<div id="app">
+  <div id="top">
+    <button id="gyro">Гироскоп</button>
+    <button id="vr">VR Box режим</button>
+    <button id="ar">6DoF (ARCore)</button>
+    <button id="center">Центр</button>
+    <button id="hz">120 Гц</button>
+  </div>
+  <div id="info">Смотри на предмет ~1 секунду, чтобы выбрать его. Собери суп по рецепту на экране.</div>
+  <button id="exit">✕ выйти из VR</button>
 </div>
-<div id="walk">
-  <button id="fwd">▲</button>
-  <button id="back">▼</button>
-</div>
-<button id="exit">✕ выйти из VR</button>
 
 <script type="importmap">
 {"imports":{
@@ -41,10 +42,11 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
+const $ = id => document.getElementById(id);
+const D2R = Math.PI/180;
+
 const EYE_W = 1832, EYE_H = 1920;
-const H_FOV = 96, V_FOV = 90;
-const IPD = 0.063;
-const D2R = Math.PI / 180;
+const H_FOV = 96, V_FOV = 90, IPD = 0.063;
 const EYE_ASPECT = Math.tan(H_FOV/2*D2R) / Math.tan(V_FOV/2*D2R);
 
 const renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'high-performance'});
@@ -52,82 +54,423 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
-document.body.appendChild(renderer.domElement);
+$('app').insertBefore(renderer.domElement, $('top'));
 
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-const sun = new THREE.DirectionalLight(0xffffff, 1.5);
-sun.position.set(4,8,3); scene.add(sun);
+scene.environmentIntensity = 0.5;
 
 const player = new THREE.Group();
 scene.add(player);
-const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.05, 200);
-camera.position.set(0,1.65,0);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.05, 100);
+camera.position.set(0,1.6,0);
 player.add(camera);
 
-const camL = new THREE.PerspectiveCamera(V_FOV, EYE_ASPECT, 0.05, 200);
-const camR = new THREE.PerspectiveCamera(V_FOV, EYE_ASPECT, 0.05, 200);
+const camL = new THREE.PerspectiveCamera(V_FOV, EYE_ASPECT, 0.05, 100);
+const camR = new THREE.PerspectiveCamera(V_FOV, EYE_ASPECT, 0.05, 100);
 camL.position.x = -IPD/2; camR.position.x = IPD/2;
 camera.add(camL, camR);
 
-function buildWorld(){
-  scene.background = new THREE.Color(0x05070c);
-  scene.fog = new THREE.Fog(0x05070c, 10, 60);
+const HZS = [120, 90, 72]; let hzIdx = 0;
+$('hz').onclick = () => { hzIdx = (hzIdx+1)%HZS.length; $('hz').textContent = HZS[hzIdx]+' Гц'; };
 
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(120,120),
-    new THREE.MeshStandardMaterial({color:0x151a28, roughness:0.9}));
-  floor.rotation.x = -Math.PI/2; scene.add(floor);
-  const grid = new THREE.GridHelper(120,120,0x3a68ff,0x232b40);
-  grid.position.y = 0.01; scene.add(grid);
-
-  let seed = 7;
-  const rnd = () => (seed = (seed*16807) % 2147483647) / 2147483647;
-
-  for (let i=0;i<40;i++){
-    const s = 0.4 + rnd()*1.2;
-    const m = new THREE.MeshStandardMaterial({
-      color:new THREE.Color().setHSL(rnd(),0.6,0.5), roughness:0.35, metalness:0.3,
-      emissive:new THREE.Color().setHSL(rnd(),0.8,0.3)});
-    const c = new THREE.Mesh(new RoundedBoxGeometry(s,s,s,3,0.05), m);
-    const a = rnd()*Math.PI*2, r = 5 + rnd()*25;
-    c.position.set(Math.cos(a)*r, s/2 + (rnd()>0.7 ? 1+rnd()*2 : 0), Math.sin(a)*r);
-    c.rotation.y = rnd()*3;
-    scene.add(c);
-  }
-  for (let i=0;i<12;i++){
-    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.35,0.35,6,24),
-      new THREE.MeshStandardMaterial({color:0xdadde3, roughness:0.5}));
-    const a = i/12*Math.PI*2;
-    col.position.set(Math.cos(a)*14, 3, Math.sin(a)*14);
-    scene.add(col);
-  }
-
-  const table = new THREE.Mesh(new RoundedBoxGeometry(1.6,0.9,0.8,3,0.03),
-    new THREE.MeshStandardMaterial({color:0x2a2f3d, roughness:0.6}));
-  table.position.set(0,0.45,-3); scene.add(table);
-
-  const white = new THREE.MeshPhysicalMaterial({color:0xe9eaec, roughness:0.45, clearcoat:0.3});
-  const black = new THREE.MeshPhysicalMaterial({color:0x0a0a0c, roughness:0.15, clearcoat:1});
-  const hs = new THREE.Group();
-  hs.add(new THREE.Mesh(new RoundedBoxGeometry(3.2,1.55,1.5,6,0.5), white));
-  const face = new THREE.Mesh(new RoundedBoxGeometry(3.0,1.35,0.12,6,0.45), black);
-  face.position.z = 0.76; hs.add(face);
-  for (const s of [-1,1]){
-    const p = new THREE.Mesh(new RoundedBoxGeometry(0.26,0.62,0.06,4,0.1), black);
-    p.position.set(s*1.18,0.05,0.83); hs.add(p);
-  }
-  hs.scale.setScalar(0.07);
-  hs.position.set(0,1.02,-3);
-  scene.add(hs);
-  scene.userData.hs = hs;
+let ac;
+function beep(f=660,d=0.12,type='sine',v=0.07){
+  try{
+    ac = ac || new (window.AudioContext||window.webkitAudioContext)();
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.value = f; g.gain.value = v;
+    o.connect(g); g.connect(ac.destination); o.start();
+    g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime+d);
+    o.stop(ac.currentTime+d);
+  }catch(e){}
 }
-buildWorld();
+
+const M = (color, o={}) => new THREE.MeshStandardMaterial(Object.assign({color, roughness:0.55, metalness:0.05}, o));
+
+function buildRoom(){
+  scene.background = new THREE.Color(0x1a1d28);
+  const checker = document.createElement('canvas'); checker.width = checker.height = 128;
+  const c = checker.getContext('2d');
+  c.fillStyle = '#e8e4da'; c.fillRect(0,0,128,128);
+  c.fillStyle = '#4a5a6a'; c.fillRect(0,0,64,64); c.fillRect(64,64,64,64);
+  const ft = new THREE.CanvasTexture(checker);
+  ft.wrapS = ft.wrapT = THREE.RepeatWrapping; ft.repeat.set(9,6);
+  ft.colorSpace = THREE.SRGBColorSpace; ft.anisotropy = 4;
+  const wall = M(0xf2d7b6, {roughness:0.9});
+  const mats = [wall, wall, M(0xfff6e8,{roughness:1}), new THREE.MeshStandardMaterial({map:ft, roughness:0.7}), M(0x9ed1c9,{roughness:0.9}), wall];
+  mats.forEach(m => m.side = THREE.BackSide);
+  const room = new THREE.Mesh(new THREE.BoxGeometry(9,3.6,6), mats);
+  room.position.set(0,1.8,-0.5); scene.add(room);
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x887766, 0.9));
+  const pl = new THREE.PointLight(0xfff1d6, 18, 12, 1.5);
+  pl.position.set(0,3.2,-1.5); scene.add(pl);
+  const dl = new THREE.DirectionalLight(0xffffff, 0.7);
+  dl.position.set(2,4,2); scene.add(dl);
+}
+buildRoom();
+
+const COUNTER_Z = -1.45, TOP = 0.95;
+const counter = new THREE.Mesh(new RoundedBoxGeometry(4.8,TOP,0.9,3,0.02), M(0xb98a5e,{roughness:0.6}));
+counter.position.set(0.05, TOP/2, COUNTER_Z); scene.add(counter);
+const counterTop = new THREE.Mesh(new RoundedBoxGeometry(4.9,0.05,1.0,3,0.02), M(0xdfe3e8,{roughness:0.25, metalness:0.2}));
+counterTop.position.set(0.05, TOP, COUNTER_Z); scene.add(counterTop);
+
+const interactables = [];
+
+const ITEM_DEF = {
+  tomato:{ru:'Помидор', emoji:'🍅'},
+  mushroom:{ru:'Гриб', emoji:'🍄'},
+  carrot:{ru:'Морковь', emoji:'🥕'},
+  onion:{ru:'Лук', emoji:'🧅'},
+  water:{ru:'Вода', emoji:'💧'}
+};
+const SLOTS = [
+  {type:'tomato', x:-1.35}, {type:'mushroom', x:-0.9}, {type:'carrot', x:-0.45},
+  {type:'onion', x:0.0}, {type:'water', x:0.45}
+];
+
+function makeItem(type){
+  const g = new THREE.Group();
+  if (type==='tomato'){
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.1,24,18), M(0xe53935,{roughness:0.35}));
+    const s = new THREE.Mesh(new THREE.ConeGeometry(0.04,0.04,6), M(0x2e7d32));
+    s.position.y = 0.1; g.add(b,s);
+  } else if (type==='mushroom'){
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.11,24,12,0,Math.PI*2,0,Math.PI/2), M(0x8d5a3b));
+    cap.position.y = 0.05;
+    const st = new THREE.Mesh(new THREE.CylinderGeometry(0.035,0.045,0.1,12), M(0xf3e9d2));
+    g.add(cap,st);
+  } else if (type==='carrot'){
+    const b = new THREE.Mesh(new THREE.ConeGeometry(0.05,0.28,16), M(0xfb8c00));
+    b.rotation.z = Math.PI/2; b.position.y = 0.05;
+    const l = new THREE.Mesh(new THREE.ConeGeometry(0.03,0.06,6), M(0x43a047));
+    l.rotation.z = -Math.PI/2; l.position.set(0.16,0.05,0); g.add(b,l);
+  } else if (type==='onion'){
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.1,24,18), M(0xf0c36d,{roughness:0.4}));
+    b.scale.y = 0.9;
+    const t = new THREE.Mesh(new THREE.ConeGeometry(0.03,0.07,8), M(0xd4a24a));
+    t.position.y = 0.1; g.add(b,t);
+  } else if (type==='water'){
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.075,0.06,0.16,20),
+      M(0x6ec6ff,{transparent:true, opacity:0.65, roughness:0.1}));
+    g.add(cup);
+  }
+  g.children.forEach(m => m.position.y += 0.1);
+  g.userData = {kind:'item', type};
+  return g;
+}
+
+function spawnSlot(slot){
+  const it = makeItem(slot.type);
+  it.position.set(slot.x, TOP+0.025, COUNTER_Z);
+  it.userData.slot = slot;
+  scene.add(it); interactables.push(it);
+}
+SLOTS.forEach(spawnSlot);
+
+const stove = new THREE.Mesh(new RoundedBoxGeometry(0.7,0.06,0.6,3,0.02), M(0x222428,{roughness:0.4}));
+stove.position.set(1.0, TOP+0.05, COUNTER_Z); scene.add(stove);
+const burner = new THREE.Mesh(new THREE.TorusGeometry(0.18,0.02,8,24), M(0xff5722,{emissive:0x551100}));
+burner.rotation.x = Math.PI/2; burner.position.set(1.0, TOP+0.085, COUNTER_Z); scene.add(burner);
+
+const pot = new THREE.Group();
+pot.add(new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.2,0.26,28,1,true), M(0xb0b6bd,{metalness:0.8, roughness:0.3})));
+const potBottom = new THREE.Mesh(new THREE.CircleGeometry(0.2,28), M(0x8a9097,{metalness:0.8}));
+potBottom.rotation.x = -Math.PI/2; potBottom.position.y = -0.12; pot.add(potBottom);
+const potLiquid = new THREE.Mesh(new THREE.CircleGeometry(0.2,28), M(0x7a4b2a,{roughness:0.3}));
+potLiquid.rotation.x = -Math.PI/2; potLiquid.position.y = 0.0; potLiquid.visible = false; pot.add(potLiquid);
+pot.children.forEach(m => m.material.side = THREE.DoubleSide);
+const potHit = new THREE.Mesh(new THREE.CylinderGeometry(0.28,0.28,0.4,12), new THREE.MeshBasicMaterial({visible:false}));
+pot.add(potHit);
+pot.position.set(1.0, TOP+0.2, COUNTER_Z);
+pot.userData = {kind:'pot', contents:[], cooking:0};
+scene.add(pot); interactables.push(pot);
+
+const contentsGroup = new THREE.Group(); pot.add(contentsGroup);
+const steam = [];
+for (let i=0;i<4;i++){
+  const s = new THREE.Mesh(new THREE.SphereGeometry(0.05,10,8), new THREE.MeshBasicMaterial({color:0xffffff, transparent:true, opacity:0.0}));
+  s.userData.o = i/4; pot.add(s); steam.push(s);
+}
+
+const plate = new THREE.Group();
+plate.add(new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.2,0.03,28), M(0xffffff,{roughness:0.2})));
+plate.position.set(1.65, TOP+0.04, COUNTER_Z);
+plate.userData = {kind:'plate'};
+scene.add(plate); interactables.push(plate);
+const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.7,0.22), new THREE.MeshBasicMaterial({color:0xffd54f}));
+sign.position.set(1.65, 1.5, COUNTER_Z-0.4); scene.add(sign);
+{
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 80;
+  const x = cv.getContext('2d'); x.fillStyle = '#ffd54f'; x.fillRect(0,0,256,80);
+  x.fillStyle = '#4a2c00'; x.font = 'bold 44px system-ui'; x.textAlign = 'center'; x.fillText('ВЫДАЧА', 128, 56);
+  sign.material.map = new THREE.CanvasTexture(cv); sign.material.map.colorSpace = THREE.SRGBColorSpace; sign.material.needsUpdate = true;
+}
+
+const bin = new THREE.Group();
+bin.add(new THREE.Mesh(new THREE.CylinderGeometry(0.28,0.22,0.6,20,1,true), M(0x4a5a6a,{side:THREE.DoubleSide})));
+bin.position.set(-1.9, 0.3, -0.9);
+bin.userData = {kind:'trash'};
+scene.add(bin); interactables.push(bin);
+bin.children[0].material.side = THREE.DoubleSide;
+
+const robot = new THREE.Group();
+robot.add(new THREE.Mesh(new RoundedBoxGeometry(0.75,0.95,0.5,4,0.12), M(0xf4f6f8,{roughness:0.3})));
+robot.children[0].position.y = 0.95;
+const head = new THREE.Group();
+head.add(new THREE.Mesh(new THREE.SphereGeometry(0.3,28,20), M(0xf4f6f8,{roughness:0.25})));
+for (const s of [-1,1]){
+  const e = new THREE.Mesh(new THREE.SphereGeometry(0.06,16,12), new THREE.MeshBasicMaterial({color:0x40e0ff}));
+  e.position.set(s*0.12,0.03,0.26); head.add(e);
+}
+const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.01,0.01,0.2,8), M(0x888888)); ant.position.y = 0.38; head.add(ant);
+const antB = new THREE.Mesh(new THREE.SphereGeometry(0.04,10,8), new THREE.MeshBasicMaterial({color:0xff5252})); antB.position.y = 0.5; head.add(antB);
+head.position.y = 1.78; robot.add(head);
+for (const s of [-1,1]){
+  const a = new THREE.Mesh(new THREE.SphereGeometry(0.1,14,10), M(0xd9dde2)); a.position.set(s*0.48,1.0,0.05); robot.add(a);
+}
+robot.position.set(0,0,-2.6); scene.add(robot);
+
+const screenCv = document.createElement('canvas'); screenCv.width = 1024; screenCv.height = 576;
+const sctx = screenCv.getContext('2d');
+const screenTex = new THREE.CanvasTexture(screenCv); screenTex.colorSpace = THREE.SRGBColorSpace;
+const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.2,1.8), new THREE.MeshBasicMaterial({map:screenTex}));
+screenMesh.position.set(0,2.6,-3.45); scene.add(screenMesh);
+const frame = new THREE.Mesh(new THREE.PlaneGeometry(3.3,1.9), new THREE.MeshBasicMaterial({color:0x10151c}));
+frame.position.set(0,2.6,-3.46); scene.add(frame);
+
+const stationsX = [-0.9, 0, 0.9];
+let stationIdx = 1;
+const markers = [];
+stationsX.forEach((sx,i) => {
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.2,0.3,40), new THREE.MeshBasicMaterial({color:0x40e0ff, transparent:true, opacity:0.9, side:THREE.DoubleSide}));
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.3,40), new THREE.MeshBasicMaterial({color:0x40e0ff, transparent:true, opacity:0.2, side:THREE.DoubleSide}));
+  ring.rotation.x = disc.rotation.x = -Math.PI/2;
+  g.add(ring, disc); g.position.set(sx,0.02,-0.55);
+  g.userData = {kind:'station', idx:i};
+  scene.add(g); interactables.push(g); markers.push(g);
+});
+
+const state = { recipe:null, score:0, say:'Привет! Я JobBot. Смотри на продукт, чтобы взять его.', sayT:0, held:null };
+const VEG = ['tomato','mushroom','carrot','onion'];
+function newRecipe(){
+  const pool = VEG.slice().sort(()=>Math.random()-0.5).slice(0,2);
+  const r = {water:1};
+  r[pool[0]] = 1 + Math.floor(Math.random()*2);
+  r[pool[1]] = 1;
+  state.recipe = r;
+}
+newRecipe();
+
+function countContents(){
+  const c = {};
+  pot.userData.contents.forEach(t => c[t] = (c[t]||0)+1);
+  return c;
+}
+function say(t, sec=5){ state.say = t; state.sayT = sec; drawScreen(); }
+
+function drawScreen(){
+  const x = sctx, W = 1024, H = 576;
+  const g = x.createLinearGradient(0,0,0,H); g.addColorStop(0,'#0e3b43'); g.addColorStop(1,'#0a1d2a');
+  x.fillStyle = g; x.fillRect(0,0,W,H);
+  x.fillStyle = '#40e0ff'; x.font = 'bold 40px system-ui'; x.textAlign = 'left';
+  x.fillText('ЗАКАЗ: СУП', 40, 70);
+  x.textAlign = 'right'; x.fillText('Супов: '+state.score, W-40, 70);
+  x.textAlign = 'left';
+  const have = countContents();
+  let row = 0;
+  for (const [t,n] of Object.entries(state.recipe)){
+    const y = 150 + row*80;
+    const h = have[t]||0;
+    x.font = '56px system-ui'; x.fillStyle = '#fff';
+    x.fillText(ITEM_DEF[t].emoji, 60, y);
+    x.font = 'bold 40px system-ui';
+    x.fillStyle = h>=n ? '#6bff8a' : '#ffffff';
+    x.fillText(ITEM_DEF[t].ru+'  '+Math.min(h,n)+' / '+n, 150, y-6);
+    row++;
+  }
+  const extra = Object.entries(have).filter(([t,c]) => c > (state.recipe[t]||0));
+  if (extra.length){
+    x.fillStyle = '#ff8a80'; x.font = '30px system-ui';
+    x.fillText('Лишнее в кастрюле: ' + extra.map(([t])=>ITEM_DEF[t].ru).join(', '), 60, 150+row*80);
+  }
+  x.fillStyle = '#ffffff22'; x.fillRect(30, 440, W-60, 110);
+  x.fillStyle = '#ffffff'; x.font = '34px system-ui';
+  wrap(x, state.say, 50, 485, W-100, 40);
+  screenTex.needsUpdate = true;
+}
+function wrap(x, text, px, py, maxW, lh){
+  const words = text.split(' '); let line = '', y = py;
+  for (const w of words){
+    const t = line ? line+' '+w : w;
+    if (x.measureText(t).width > maxW && line){ x.fillText(line, px, y); line = w; y += lh; } else line = t;
+  }
+  x.fillText(line, px, y);
+}
+drawScreen();
+
+function addToPotVisual(type){
+  const colors = {tomato:0xe53935, mushroom:0x8d5a3b, carrot:0xfb8c00, onion:0xf0c36d, water:0x6ec6ff};
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.05,12,10), M(colors[type]));
+  const n = contentsGroup.children.length;
+  m.position.set((Math.random()-0.5)*0.22, 0.02+n*0.0, (Math.random()-0.5)*0.22);
+  contentsGroup.add(m);
+  potLiquid.visible = true;
+}
+function clearPot(){
+  pot.userData.contents.length = 0;
+  while (contentsGroup.children.length) contentsGroup.remove(contentsGroup.children[0]);
+  potLiquid.visible = false;
+}
+
+function pick(root){
+  if (state.held) return;
+  const idx = interactables.indexOf(root); if (idx>=0) interactables.splice(idx,1);
+  root.parent && root.parent.remove(root);
+  camera.add(root);
+  root.position.set(0.18,-0.32,-0.7); root.rotation.set(0,0,0);
+  root.traverse(m => { if (m.isMesh && m.material.emissive) m.material.emissive.setRGB(0,0,0); });
+  state.held = root;
+  beep(700,0.08);
+  if (root.userData.slot){
+    const s = root.userData.slot; root.userData.slot = null;
+    setTimeout(() => spawnSlot(s), 500);
+  }
+  say(root.userData.kind==='can' ? 'Отнеси банку к окошку выдачи справа.' : 'Теперь посмотри на кастрюлю, чтобы положить.');
+}
+function dropInPot(){
+  const h = state.held; if (!h) return;
+  pot.userData.contents.push(h.userData.type);
+  addToPotVisual(h.userData.type);
+  camera.remove(h); state.held = null;
+  beep(440,0.1,'triangle');
+  const have = countContents(), ok = Object.entries(state.recipe).every(([t,n]) => (have[t]||0) >= n);
+  say(ok ? 'Всё по рецепту! Посмотри на кастрюлю, чтобы сварить.' : 'Хорошо! Что ещё нужно по рецепту?');
+}
+function discard(){
+  const h = state.held; if (!h) return;
+  camera.remove(h); state.held = null; beep(200,0.15,'sawtooth',0.05);
+  say('Выбросили. Берём другое.');
+}
+function emptyPot(){
+  clearPot(); beep(250,0.15,'sawtooth',0.05); say('Кастрюля пустая. Начинай заново.'); drawScreen();
+}
+function startCook(){
+  pot.userData.cooking = 2.2; beep(520,0.2,'square',0.04); say('Варим…');
+}
+function finishCook(){
+  const have = countContents();
+  const exact = Object.keys(state.recipe).length === Object.keys(have).length &&
+    Object.entries(state.recipe).every(([t,n]) => have[t] === n);
+  clearPot();
+  if (exact){
+    const can = new THREE.Group();
+    can.add(new THREE.Mesh(new THREE.CylinderGeometry(0.07,0.07,0.14,20), M(0xd32f2f,{metalness:0.4, roughness:0.35})));
+    const lab = new THREE.Mesh(new THREE.CylinderGeometry(0.0715,0.0715,0.07,20), M(0xffffff)); lab.position.y = 0.0; can.add(lab);
+    can.children.forEach(m => m.position.y += 0.07);
+    can.position.set(0.6, TOP+0.025, COUNTER_Z+0.2);
+    can.userData = {kind:'can'};
+    scene.add(can); interactables.push(can);
+    beep(880,0.2); setTimeout(()=>beep(1175,0.25),150);
+    say('Суп готов! Возьми банку и отнеси к окошку выдачи.', 8);
+  } else {
+    beep(180,0.3,'sawtooth',0.06);
+    say('Это не по рецепту. Кастрюля очищена, попробуй ещё раз.', 6);
+  }
+  drawScreen();
+}
+let happy = 0;
+function deliver(){
+  const h = state.held; if (!h) return;
+  camera.remove(h); state.held = null;
+  state.score++; happy = 1.2;
+  beep(1046,0.15); setTimeout(()=>beep(1318,0.2),120); setTimeout(()=>beep(1568,0.3),260);
+  newRecipe();
+  say('Ммм! Как у мамы! Новый заказ на экране.', 7);
+}
+function goStation(i){ stationIdx = i; beep(600,0.06,'triangle'); }
+
+function actionFor(root){
+  const k = root.userData.kind, h = state.held;
+  if (k==='item') return h ? null : {time:1.0, run:()=>pick(root)};
+  if (k==='can') return h ? null : {time:1.0, run:()=>pick(root)};
+  if (k==='pot'){
+    if (pot.userData.cooking > 0) return null;
+    if (h && h.userData.kind==='item') return {time:0.9, run:dropInPot};
+    if (!h && pot.userData.contents.length) return {time:1.4, run:startCook};
+    return null;
+  }
+  if (k==='trash'){
+    if (h) return {time:0.9, run:discard};
+    if (pot.userData.contents.length) return {time:1.2, run:emptyPot};
+    return null;
+  }
+  if (k==='plate') return (h && h.userData.kind==='can') ? {time:0.9, run:deliver} : null;
+  if (k==='station') return root.userData.idx !== stationIdx ? {time:0.7, run:()=>goStation(root.userData.idx)} : null;
+  return null;
+}
+
+const reticle = new THREE.Group();
+const dot = new THREE.Mesh(new THREE.CircleGeometry(0.007,16), new THREE.MeshBasicMaterial({color:0xffffff, depthTest:false, transparent:true}));
+const track = new THREE.Mesh(new THREE.RingGeometry(0.02,0.0235,48), new THREE.MeshBasicMaterial({color:0xffffff, opacity:0.35, transparent:true, depthTest:false}));
+const prog = new THREE.Mesh(new THREE.RingGeometry(0.02,0.0285,48,1,Math.PI/2,0.01), new THREE.MeshBasicMaterial({color:0x40ff9a, depthTest:false, transparent:true}));
+prog.scale.x = -1; prog.visible = false;
+[dot,track,prog].forEach((m,i) => { m.renderOrder = 999+i; reticle.add(m); });
+reticle.position.set(0,0,-1.2);
+camera.add(reticle);
+let lastSeg = -1;
+function setProgress(p){
+  const seg = Math.max(0, Math.min(48, Math.round(p*48)));
+  if (seg === lastSeg) return;
+  lastSeg = seg;
+  if (seg === 0){ prog.visible = false; return; }
+  prog.visible = true;
+  prog.geometry.dispose();
+  prog.geometry = new THREE.RingGeometry(0.02,0.0285,48,1,Math.PI/2,seg/48*Math.PI*2);
+}
+
+const raycaster = new THREE.Raycaster();
+const center = new THREE.Vector2(0,0);
+let gazeTarget = null, gazeT = 0;
+function setHighlight(root, on){
+  if (!root) return;
+  root.traverse(m => {
+    if (m.isMesh && m.material && m.material.emissive){
+      if (!m.userData.e0) m.userData.e0 = m.material.emissive.clone();
+      if (on) m.material.emissive.setRGB(0.3,0.3,0.3); else m.material.emissive.copy(m.userData.e0);
+    }
+  });
+}
+function updateGaze(dt){
+  camera.updateMatrixWorld(true);
+  raycaster.setFromCamera(center, camera);
+  const hits = raycaster.intersectObjects(interactables, true);
+  let root = null;
+  if (hits.length){
+    let o = hits[0].object;
+    while (o && !(o.userData && o.userData.kind)) o = o.parent;
+    root = o;
+  }
+  const act = root ? actionFor(root) : null;
+  const eff = act ? root : null;
+  if (eff !== gazeTarget){
+    setHighlight(gazeTarget, false);
+    gazeTarget = eff; gazeT = 0;
+    if (eff && eff.userData.kind !== 'station') setHighlight(eff, true);
+  }
+  if (!act){ setProgress(0); return; }
+  gazeT += dt;
+  setProgress(Math.max(0, gazeT)/act.time);
+  if (gazeT >= act.time){ act.run(); gazeT = -0.7; setProgress(0); }
+}
 
 const rtOpts = {samples:4, minFilter:THREE.LinearFilter, magFilter:THREE.LinearFilter};
 const rtL = new THREE.WebGLRenderTarget(512,512,rtOpts);
 const rtR = new THREE.WebGLRenderTarget(512,512,rtOpts);
-
 const quadScene = new THREE.Scene();
 const quadCam = new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 const lensMat = new THREE.ShaderMaterial({
@@ -138,22 +481,18 @@ const lensMat = new THREE.ShaderMaterial({
     uniform sampler2D map; uniform vec2 texel; varying vec2 v;
     vec2 warp(vec2 p,float k1,float k2){ float r2=dot(p,p); return p*(1.+k1*r2+k2*r2*r2); }
     vec3 tex(vec2 u){ return texture2D(map, clamp(u,0.,1.)).rgb; }
-
     void main(){
       vec2 p = v*2.-1.;
       float len = length(p);
       vec2 dir = len > 0.0001 ? p/len : vec2(0.);
-
       float groove = sin(len*70.);
       vec2 pd = p + dir*groove*0.0035*len;
-
       vec2 uR = warp(pd,.20,.08)*.5+.5;
       vec2 uG = warp(pd,.22,.09)*.5+.5;
       vec2 uB = warp(pd,.24,.10)*.5+.5;
       if(uG.x<0.||uG.x>1.||uG.y<0.||uG.y>1.){ gl_FragColor=vec4(0.,0.,0.,1.); return; }
-
-      float edge = smoothstep(0.5,1.05,len);
-      float rad = edge*6.0;
+      float edge = smoothstep(0.45,1.05,len);
+      float rad = edge*6.5;
       vec3 col;
       if (rad < 0.25){
         col = vec3(tex(uR).r, tex(uG).g, tex(uB).b);
@@ -167,21 +506,19 @@ const lensMat = new THREE.ShaderMaterial({
         }
         col /= 12.;
       }
-
       vec3 rays = vec3(0.);
       float wgt = 1.0;
       for (int i=1;i<=10;i++){
         float t = float(i)/10.;
         vec3 s = tex(mix(uG, vec2(.5), t*0.35));
-        rays += max(s-0.55, 0.)*wgt;
+        rays += max(s-0.7, 0.)*wgt;
         wgt *= 0.86;
       }
       float ang = atan(p.y,p.x);
       float streak = 0.65 + 0.35*sin(ang*48.);
-      col += rays * 0.22 * streak * smoothstep(0.15,0.9,len);
-
+      col += rays * 0.18 * streak * smoothstep(0.15,0.9,len);
       col *= 0.97 + 0.03*cos(len*70.+1.);
-
+      col = col*0.975 + 0.012;
       float vig = smoothstep(1.45,0.9,len);
       gl_FragColor = vec4(col*vig,1.);
       #include <colorspace_fragment>
@@ -197,13 +534,11 @@ function renderStereo(){
   const rw = Math.max(64, Math.round(ew*pr*k)), rh = Math.max(64, Math.round(eh*pr*k));
   if (rtL.width !== rw || rtL.height !== rh){ rtL.setSize(rw,rh); rtR.setSize(rw,rh); }
   lensMat.uniforms.texel.value.set(1/rw, 1/rh);
-
   renderer.setScissorTest(false);
   renderer.setRenderTarget(null);
   renderer.setViewport(0,0,W,H);
   renderer.setClearColor(0x000000,1);
   renderer.clear();
-
   const eyes = [[camL,rtL,W/4-ew/2],[camR,rtR,3*W/4-ew/2]];
   const y0 = (H-eh)/2;
   for (const [cam,rt,x0] of eyes){
@@ -227,7 +562,6 @@ const zAxis = new THREE.Vector3(0,0,1), yAxis = new THREE.Vector3(0,1,0);
 const eul = new THREE.Euler(), qTmp = new THREE.Quaternion();
 let gyroOn = false, hasData = false, firstData = true;
 let lookYaw = 0, lookPitch = 0;
-
 function onOrient(e){
   if (e.alpha == null) return;
   hasData = true;
@@ -243,8 +577,6 @@ function recenter(){
   }
   lookYaw = 0; lookPitch = 0;
 }
-
-const $ = id => document.getElementById(id);
 async function enableGyro(){
   if (gyroOn) return;
   try{
@@ -253,8 +585,7 @@ async function enableGyro(){
       if (r !== 'granted'){ alert('Доступ к датчикам не разрешён'); return; }
     }
     addEventListener('deviceorientation', onOrient, true);
-    gyroOn = true;
-    $('gyro').textContent = 'Гироскоп ✓';
+    gyroOn = true; $('gyro').textContent = 'Гироскоп ✓';
     setTimeout(()=>{ if(!hasData) alert('Датчики не отвечают. Нужен HTTPS и телефон с гироскопом.'); },1500);
   }catch(err){ alert('Ошибка: '+err.message); }
 }
@@ -262,6 +593,7 @@ $('gyro').onclick = enableGyro;
 $('center').onclick = recenter;
 
 async function enterStereo(){
+  beep(1,0.01,'sine',0.001);
   await enableGyro();
   stereo = true;
   document.body.classList.add('stereo');
@@ -270,6 +602,7 @@ async function enterStereo(){
   try{ await navigator.wakeLock.request('screen'); }catch(e){}
 }
 function exitStereo(){
+  if (arSession){ try{ arSession.end(); }catch(e){} }
   stereo = false;
   document.body.classList.remove('stereo');
   if (document.fullscreenElement) document.exitFullscreen();
@@ -279,35 +612,56 @@ function exitStereo(){
 }
 $('vr').onclick = enterStereo;
 $('exit').onclick = exitStereo;
-$('exit').addEventListener('pointerdown', e => e.stopPropagation());
-document.addEventListener('fullscreenchange', () => { if (stereo && !document.fullscreenElement) exitStereo(); });
+document.addEventListener('fullscreenchange', () => { if (stereo && !arSession && !document.fullscreenElement) exitStereo(); });
 
+let arSession = null, arRef = null, arGL = null, arTracking = false;
+$('ar').onclick = async () => {
+  if (!navigator.xr || !navigator.xr.isSessionSupported){
+    alert('WebXR не поддерживается. Нужен Chrome на Android с ARCore. В Safari на iPhone WebXR нет.'); return;
+  }
+  let ok = false;
+  try{ ok = await navigator.xr.isSessionSupported('immersive-ar'); }catch(e){}
+  if (!ok){ alert('immersive-ar не поддерживается на этом устройстве.'); return; }
+  try{
+    const s = await navigator.xr.requestSession('immersive-ar', { optionalFeatures:['dom-overlay'], domOverlay:{root:$('app')} });
+    if (!s.domOverlayState){ s.end(); alert('DOM overlay не поддерживается.'); return; }
+    arSession = s;
+    arGL = document.createElement('canvas').getContext('webgl',{xrCompatible:true, alpha:false});
+    s.updateRenderState({baseLayer:new XRWebGLLayer(s, arGL)});
+    arRef = await s.requestReferenceSpace('local');
+    s.addEventListener('end', () => {
+      arSession = null; arTracking = false; arRef = null;
+      camera.position.set(0,1.6,0); camera.quaternion.identity();
+      stereo = false; document.body.classList.remove('stereo');
+    });
+    stereo = true; document.body.classList.add('stereo');
+    s.requestAnimationFrame(onXRFrame);
+  }catch(err){ alert('Не удалось запустить 6DoF: ' + err.message); }
+};
+function onXRFrame(t, frame){
+  const s = frame.session;
+  s.requestAnimationFrame(onXRFrame);
+  arGL.bindFramebuffer(arGL.FRAMEBUFFER, s.renderState.baseLayer.framebuffer);
+  arGL.clearColor(0,0,0,1); arGL.clear(arGL.COLOR_BUFFER_BIT);
+  const pose = frame.getViewerPose(arRef);
+  if (pose){
+    const p = pose.transform.position, o = pose.transform.orientation;
+    camera.position.set(p.x, 1.4+p.y, p.z);
+    camera.quaternion.set(o.x,o.y,o.z,o.w);
+    arTracking = true;
+  }
+  tick(t, true);
+}
 if (navigator.xr && navigator.xr.isSessionSupported){
   navigator.xr.isSessionSupported('immersive-vr').then(ok => {
-    if (ok) document.body.appendChild(VRButton.createButton(renderer));
+    if (ok) $('app').appendChild(VRButton.createButton(renderer));
   }).catch(()=>{});
 }
-renderer.xr.addEventListener('sessionend', () => {
-  camera.position.set(0,1.65,0); camera.quaternion.identity();
-});
-
-const keys = {};
-addEventListener('keydown', e => keys[e.code] = true);
-addEventListener('keyup', e => keys[e.code] = false);
-let btnWalk = 0, touchWalk = 0;
-const hold = (id,val) => {
-  const el = $(id);
-  el.addEventListener('pointerdown', e => { e.stopPropagation(); btnWalk = val; });
-  for (const ev of ['pointerup','pointerleave','pointercancel']) el.addEventListener(ev, () => btnWalk = 0);
-};
-hold('fwd',1); hold('back',-1);
+renderer.xr.addEventListener('sessionend', () => { camera.position.set(0,1.6,0); camera.quaternion.identity(); });
 
 const touches = new Map();
-renderer.domElement.addEventListener('pointerdown', e => {
-  touches.set(e.pointerId,{x:e.clientX,y:e.clientY});
-  if (stereo) touchWalk = touches.size >= 2 ? -1 : 1;
-});
-const endT = e => { touches.delete(e.pointerId); touchWalk = stereo ? (touches.size>=2?-1:touches.size?1:0) : 0; };
+renderer.domElement.addEventListener('pointerdown', e => touches.set(e.pointerId,{x:e.clientX,y:e.clientY}));
+const endT = e => touches.delete(e.pointerId);
 renderer.domElement.addEventListener('pointerup', endT);
 renderer.domElement.addEventListener('pointercancel', endT);
 renderer.domElement.addEventListener('pointermove', e => {
@@ -317,58 +671,68 @@ renderer.domElement.addEventListener('pointermove', e => {
   lookPitch = Math.max(-1.4, Math.min(1.4, lookPitch - (e.clientY - t.y) * 0.006));
   t.x = e.clientX; t.y = e.clientY;
 });
-
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth/innerHeight;
   camera.updateProjectionMatrix();
 });
 
-const clock = new THREE.Clock();
-const fwd = new THREE.Vector3(), right = new THREE.Vector3();
-const SPEED = 2.2;
+const neck = new THREE.Vector3();
+let lastT = performance.now(), lastRender = 0, time = 0;
 
-renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.1);
+function tick(now, fromXR){
+  if (arSession && !fromXR) return;
+  now = performance.now();
+  const dt = Math.min((now-lastT)/1000, 0.1); lastT = now; time += dt;
   const xr = renderer.xr.isPresenting;
 
-  let f = (keys.KeyW||keys.ArrowUp?1:0) - (keys.KeyS||keys.ArrowDown?1:0) + btnWalk + touchWalk;
-  let s = (keys.KeyD||keys.ArrowRight?1:0) - (keys.KeyA||keys.ArrowLeft?1:0);
-
-  if (xr){
-    const session = renderer.xr.getSession();
-    if (session) for (const src of session.inputSources){
-      const a = src.gamepad && src.gamepad.axes;
-      if (a && a.length >= 4){
-        if (Math.abs(a[3])>0.15) f -= a[3];
-        if (Math.abs(a[2])>0.15) s += a[2];
-      }
-    }
-    renderer.xr.getCamera().getWorldDirection(fwd);
-  } else {
+  if (!xr && !arTracking){
     if (gyroOn && hasData) camera.quaternion.copy(qOffset).multiply(qDev);
     else camera.quaternion.setFromEuler(new THREE.Euler(lookPitch, lookYaw, 0, 'YXZ'));
-    camera.getWorldDirection(fwd);
-  }
-  fwd.y = 0;
-  if (fwd.lengthSq() > 1e-6){
-    fwd.normalize();
-    right.crossVectors(fwd, yAxis);
-    player.position.addScaledVector(fwd, f*SPEED*dt).addScaledVector(right, s*SPEED*dt);
+    neck.set(0,0.08,-0.08).applyQuaternion(camera.quaternion);
+    camera.position.set(0,1.52,0).add(neck);
   }
 
-  const hs = scene.userData.hs;
-  if (hs) hs.rotation.y += dt*0.6;
+  player.position.x += (stationsX[stationIdx] - player.position.x) * Math.min(1, dt*3.5);
 
-  if (xr) renderer.render(scene, camera);
-  else if (stereo) renderStereo();
-  else {
+  markers.forEach((m,i) => {
+    m.visible = i !== stationIdx;
+    m.children[0].material.opacity = 0.6 + 0.3*Math.sin(time*4);
+    m.position.z = -0.55;
+  });
+
+  robot.lookAt(camera.getWorldPosition(new THREE.Vector3()).setY(0.9));
+  head.position.y = 1.78 + Math.sin(time*1.8)*0.015;
+  if (happy > 0){ happy -= dt; robot.position.y = Math.abs(Math.sin(time*10))*0.12; if (happy <= 0) robot.position.y = 0; }
+
+  if (state.sayT > 0){ state.sayT -= dt; if (state.sayT <= 0){ state.say = 'Смотри на предмет, чтобы выбрать.'; drawScreen(); } }
+
+  if (pot.userData.cooking > 0){
+    pot.userData.cooking -= dt;
+    steam.forEach(s => {
+      s.userData.o = (s.userData.o + dt*0.6) % 1;
+      s.position.set(Math.sin(time*3 + s.userData.o*6)*0.05, 0.1 + s.userData.o*0.5, 0);
+      s.material.opacity = 0.5*(1 - s.userData.o);
+    });
+    burner.material.emissive.setRGB(0.6, 0.15, 0);
+    if (pot.userData.cooking <= 0){ steam.forEach(s => s.material.opacity = 0); burner.material.emissive.setHex(0x551100); finishCook(); }
+  }
+
+  updateGaze(dt);
+
+  if (xr){ renderer.render(scene, camera); return; }
+  if (stereo){
+    if (now - lastRender < 1000/HZS[hzIdx] - 2) return;
+    lastRender = now;
+    renderStereo();
+  } else {
     renderer.setScissorTest(false);
     renderer.setRenderTarget(null);
     renderer.setViewport(0,0,innerWidth,innerHeight);
     renderer.render(scene, camera);
   }
-});
+}
+renderer.setAnimationLoop(t => tick(t,false));
 </script>
 </body>
 </html>
