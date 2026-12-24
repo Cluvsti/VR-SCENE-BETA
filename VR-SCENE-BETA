@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
-<title>JobBot Kitchen · VR Box</title>
+<title>JobBot Kitchen · VR Box v3</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
   #app{position:fixed;inset:0;background:#000}
@@ -25,7 +25,7 @@
     <button id="center">Центр</button>
     <button id="hz">120 Гц</button>
   </div>
-  <div id="info">Смотри на предмет ~1 секунду, чтобы выбрать его. Собери суп по рецепту на экране.</div>
+  <div id="info">Смотри на предмет ~1 секунду, чтобы выбрать. Готовь блюда по рецепту на экране.</div>
   <button id="exit">✕ выйти из VR</button>
 </div>
 
@@ -44,9 +44,7 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 const $ = id => document.getElementById(id);
 const D2R = Math.PI/180;
-
-const EYE_W = 1832, EYE_H = 1920;
-const H_FOV = 96, V_FOV = 90, IPD = 0.063;
+const EYE_W = 1832, EYE_H = 1920, H_FOV = 96, V_FOV = 90, IPD = 0.063;
 const EYE_ASPECT = Math.tan(H_FOV/2*D2R) / Math.tan(V_FOV/2*D2R);
 
 const renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'high-performance'});
@@ -54,36 +52,47 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
 $('app').insertBefore(renderer.domElement, $('top'));
 
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.5;
+scene.environmentIntensity = 0.7;
 
-const player = new THREE.Group();
-scene.add(player);
+const player = new THREE.Group(); scene.add(player);
 const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.05, 100);
-camera.position.set(0,1.6,0);
-player.add(camera);
+camera.position.set(0,1.6,0); player.add(camera);
 
 const camL = new THREE.PerspectiveCamera(V_FOV, EYE_ASPECT, 0.05, 100);
 const camR = new THREE.PerspectiveCamera(V_FOV, EYE_ASPECT, 0.05, 100);
-camL.position.x = -IPD/2; camR.position.x = IPD/2;
-camera.add(camL, camR);
+camL.position.x = -IPD/2; camR.position.x = IPD/2; camera.add(camL, camR);
 
 const HZS = [120, 90, 72]; let hzIdx = 0;
 $('hz').onclick = () => { hzIdx = (hzIdx+1)%HZS.length; $('hz').textContent = HZS[hzIdx]+' Гц'; };
 
 let ac;
-function beep(f=660,d=0.12,type='sine',v=0.07){
+function beep(f=660,d=0.12,type='sine',v=0.07,slide=0){
   try{
     ac = ac || new (window.AudioContext||window.webkitAudioContext)();
     const o = ac.createOscillator(), g = ac.createGain();
-    o.type = type; o.frequency.value = f; g.gain.value = v;
+    o.type = type; o.frequency.setValueAtTime(f, ac.currentTime);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20,f+slide), ac.currentTime+d);
+    g.gain.setValueAtTime(v, ac.currentTime);
     o.connect(g); g.connect(ac.destination); o.start();
     g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime+d);
     o.stop(ac.currentTime+d);
+  }catch(e){}
+}
+function noise(d=0.1,v=0.04){
+  try{
+    ac = ac || new (window.AudioContext||window.webkitAudioContext)();
+    const n = Math.floor(ac.sampleRate*d), buf = ac.createBuffer(1,n,ac.sampleRate), ch=buf.getChannelData(0);
+    for(let i=0;i<n;i++) ch[i]=(Math.random()*2-1)*(1-i/n);
+    const s=ac.createBufferSource(), g=ac.createGain(); s.buffer=buf; g.gain.value=v; s.connect(g); g.connect(ac.destination); s.start();
   }catch(e){}
 }
 
@@ -91,74 +100,99 @@ const M = (color, o={}) => new THREE.MeshStandardMaterial(Object.assign({color, 
 
 function buildRoom(){
   scene.background = new THREE.Color(0x1a1d28);
-  const checker = document.createElement('canvas'); checker.width = checker.height = 128;
+  const checker = document.createElement('canvas'); checker.width = checker.height = 256;
   const c = checker.getContext('2d');
-  c.fillStyle = '#e8e4da'; c.fillRect(0,0,128,128);
-  c.fillStyle = '#4a5a6a'; c.fillRect(0,0,64,64); c.fillRect(64,64,64,64);
+  c.fillStyle = '#e8e4da'; c.fillRect(0,0,256,256);
+  c.fillStyle = '#4a5a6a'; c.fillRect(0,0,128,128); c.fillRect(128,128,128,128);
+  c.strokeStyle = '#b0a890'; c.lineWidth = 2; c.strokeRect(0,0,256,256);
   const ft = new THREE.CanvasTexture(checker);
   ft.wrapS = ft.wrapT = THREE.RepeatWrapping; ft.repeat.set(9,6);
-  ft.colorSpace = THREE.SRGBColorSpace; ft.anisotropy = 4;
+  ft.colorSpace = THREE.SRGBColorSpace; ft.anisotropy = 8;
   const wall = M(0xf2d7b6, {roughness:0.9});
   const mats = [wall, wall, M(0xfff6e8,{roughness:1}), new THREE.MeshStandardMaterial({map:ft, roughness:0.7}), M(0x9ed1c9,{roughness:0.9}), wall];
   mats.forEach(m => m.side = THREE.BackSide);
   const room = new THREE.Mesh(new THREE.BoxGeometry(9,3.6,6), mats);
-  room.position.set(0,1.8,-0.5); scene.add(room);
+  room.position.set(0,1.8,-0.5); room.receiveShadow = true; scene.add(room);
 
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x887766, 0.9));
-  const pl = new THREE.PointLight(0xfff1d6, 18, 12, 1.5);
-  pl.position.set(0,3.2,-1.5); scene.add(pl);
-  const dl = new THREE.DirectionalLight(0xffffff, 0.7);
-  dl.position.set(2,4,2); scene.add(dl);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x887766, 0.6));
+  const pl = new THREE.PointLight(0xfff1d6, 22, 14, 1.5);
+  pl.position.set(0,3.2,-1.5); pl.castShadow = true; pl.shadow.mapSize.set(1024,1024); scene.add(pl);
+  const dl = new THREE.DirectionalLight(0xffffff, 1.2);
+  dl.position.set(2,4,2); dl.castShadow = true;
+  dl.shadow.mapSize.set(1024,1024);
+  dl.shadow.camera.left=-5; dl.shadow.camera.right=5; dl.shadow.camera.top=5; dl.shadow.camera.bottom=-5;
+  dl.shadow.bias = -0.0005;
+  scene.add(dl);
 }
 buildRoom();
 
 const COUNTER_Z = -1.45, TOP = 0.95;
 const counter = new THREE.Mesh(new RoundedBoxGeometry(4.8,TOP,0.9,3,0.02), M(0xb98a5e,{roughness:0.6}));
-counter.position.set(0.05, TOP/2, COUNTER_Z); scene.add(counter);
+counter.position.set(0.05, TOP/2, COUNTER_Z); counter.castShadow = counter.receiveShadow = true; scene.add(counter);
 const counterTop = new THREE.Mesh(new RoundedBoxGeometry(4.9,0.05,1.0,3,0.02), M(0xdfe3e8,{roughness:0.25, metalness:0.2}));
-counterTop.position.set(0.05, TOP, COUNTER_Z); scene.add(counterTop);
+counterTop.position.set(0.05, TOP, COUNTER_Z); counterTop.receiveShadow = true; scene.add(counterTop);
 
+// Детализированные продукты
 const interactables = [];
-
 const ITEM_DEF = {
-  tomato:{ru:'Помидор', emoji:'🍅'},
-  mushroom:{ru:'Гриб', emoji:'🍄'},
-  carrot:{ru:'Морковь', emoji:'🥕'},
-  onion:{ru:'Лук', emoji:'🧅'},
-  water:{ru:'Вода', emoji:'💧'}
+  tomato:{ru:'Помидор', emoji:'🍅', color:0xe53935},
+  mushroom:{ru:'Гриб', emoji:'🍄', color:0x8d5a3b},
+  carrot:{ru:'Морковь', emoji:'🥕', color:0xfb8c00},
+  onion:{ru:'Лук', emoji:'🧅', color:0xf0c36d},
+  water:{ru:'Вода', emoji:'💧', color:0x6ec6ff},
+  pepper:{ru:'Перец', emoji:'🌶️', color:0x43a047},
+  cheese:{ru:'Сыр', emoji:'🧀', color:0xffd54f},
+  meat:{ru:'Мясо', emoji:'🥩', color:0x8b3a3a}
 };
 const SLOTS = [
-  {type:'tomato', x:-1.35}, {type:'mushroom', x:-0.9}, {type:'carrot', x:-0.45},
-  {type:'onion', x:0.0}, {type:'water', x:0.45}
+  {type:'tomato', x:-1.7}, {type:'mushroom', x:-1.35}, {type:'carrot', x:-1.0},
+  {type:'onion', x:-0.65}, {type:'water', x:-0.3}, {type:'pepper', x:0.05},
+  {type:'cheese', x:0.4}, {type:'meat', x:0.75}
 ];
 
 function makeItem(type){
   const g = new THREE.Group();
   if (type==='tomato'){
-    const b = new THREE.Mesh(new THREE.SphereGeometry(0.1,24,18), M(0xe53935,{roughness:0.35}));
-    const s = new THREE.Mesh(new THREE.ConeGeometry(0.04,0.04,6), M(0x2e7d32));
-    s.position.y = 0.1; g.add(b,s);
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.1,32,24), M(0xe53935,{roughness:0.35}));
+    b.scale.y = 0.85;
+    const s = new THREE.Mesh(new THREE.ConeGeometry(0.04,0.04,8), M(0x2e7d32));
+    s.position.y = 0.09;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008,0.008,0.04,6), M(0x1b5e20));
+    stem.position.y = 0.13;
+    g.add(b,s,stem);
   } else if (type==='mushroom'){
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.11,24,12,0,Math.PI*2,0,Math.PI/2), M(0x8d5a3b));
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.11,28,16,0,Math.PI*2,0,Math.PI/2), M(0x8d5a3b,{roughness:0.5}));
     cap.position.y = 0.05;
-    const st = new THREE.Mesh(new THREE.CylinderGeometry(0.035,0.045,0.1,12), M(0xf3e9d2));
+    const st = new THREE.Mesh(new THREE.CylinderGeometry(0.035,0.045,0.1,16), M(0xf3e9d2));
     g.add(cap,st);
   } else if (type==='carrot'){
-    const b = new THREE.Mesh(new THREE.ConeGeometry(0.05,0.28,16), M(0xfb8c00));
+    const b = new THREE.Mesh(new THREE.ConeGeometry(0.05,0.28,20), M(0xfb8c00,{roughness:0.4}));
     b.rotation.z = Math.PI/2; b.position.y = 0.05;
-    const l = new THREE.Mesh(new THREE.ConeGeometry(0.03,0.06,6), M(0x43a047));
+    const l = new THREE.Mesh(new THREE.ConeGeometry(0.03,0.06,8), M(0x43a047));
     l.rotation.z = -Math.PI/2; l.position.set(0.16,0.05,0); g.add(b,l);
   } else if (type==='onion'){
-    const b = new THREE.Mesh(new THREE.SphereGeometry(0.1,24,18), M(0xf0c36d,{roughness:0.4}));
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.1,28,20), M(0xf0c36d,{roughness:0.4}));
     b.scale.y = 0.9;
     const t = new THREE.Mesh(new THREE.ConeGeometry(0.03,0.07,8), M(0xd4a24a));
     t.position.y = 0.1; g.add(b,t);
   } else if (type==='water'){
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.075,0.06,0.16,20),
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.075,0.06,0.16,24),
       M(0x6ec6ff,{transparent:true, opacity:0.65, roughness:0.1}));
-    g.add(cup);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.075,0.008,8,24), M(0x90caf9));
+    rim.rotation.x = Math.PI/2; rim.position.y = 0.08; g.add(cup,rim);
+  } else if (type==='pepper'){
+    const b = new THREE.Mesh(new THREE.ConeGeometry(0.06,0.22,20), M(0x43a047,{roughness:0.4}));
+    b.rotation.x = Math.PI/2; g.add(b);
+  } else if (type==='cheese'){
+    const b = new THREE.Mesh(new RoundedBoxGeometry(0.16,0.1,0.12,3,0.02), M(0xffd54f,{roughness:0.5}));
+    g.add(b);
+    const hole = new THREE.Mesh(new THREE.SphereGeometry(0.02,8,6), M(0xd4a017));
+    hole.position.set(0.02,0.0,0.06); g.add(hole);
+  } else if (type==='meat'){
+    const b = new THREE.Mesh(new RoundedBoxGeometry(0.18,0.08,0.14,3,0.03), M(0x8b3a3a,{roughness:0.6}));
+    g.add(b);
   }
-  g.children.forEach(m => m.position.y += 0.1);
+  g.children.forEach(m => { m.position.y += 0.1; m.castShadow = true; });
   g.userData = {kind:'item', type};
   return g;
 }
@@ -172,37 +206,38 @@ function spawnSlot(slot){
 SLOTS.forEach(spawnSlot);
 
 const stove = new THREE.Mesh(new RoundedBoxGeometry(0.7,0.06,0.6,3,0.02), M(0x222428,{roughness:0.4}));
-stove.position.set(1.0, TOP+0.05, COUNTER_Z); scene.add(stove);
+stove.position.set(1.2, TOP+0.05, COUNTER_Z); stove.receiveShadow = true; scene.add(stove);
 const burner = new THREE.Mesh(new THREE.TorusGeometry(0.18,0.02,8,24), M(0xff5722,{emissive:0x551100}));
-burner.rotation.x = Math.PI/2; burner.position.set(1.0, TOP+0.085, COUNTER_Z); scene.add(burner);
+burner.rotation.x = Math.PI/2; burner.position.set(1.2, TOP+0.085, COUNTER_Z); scene.add(burner);
 
 const pot = new THREE.Group();
-pot.add(new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.2,0.26,28,1,true), M(0xb0b6bd,{metalness:0.8, roughness:0.3})));
-const potBottom = new THREE.Mesh(new THREE.CircleGeometry(0.2,28), M(0x8a9097,{metalness:0.8}));
+pot.add(new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.2,0.26,32,1,true), M(0xb0b6bd,{metalness:0.8, roughness:0.3})));
+const potBottom = new THREE.Mesh(new THREE.CircleGeometry(0.2,32), M(0x8a9097,{metalness:0.8}));
 potBottom.rotation.x = -Math.PI/2; potBottom.position.y = -0.12; pot.add(potBottom);
-const potLiquid = new THREE.Mesh(new THREE.CircleGeometry(0.2,28), M(0x7a4b2a,{roughness:0.3}));
+const potLiquid = new THREE.Mesh(new THREE.CircleGeometry(0.2,32), M(0x7a4b2a,{roughness:0.3}));
 potLiquid.rotation.x = -Math.PI/2; potLiquid.position.y = 0.0; potLiquid.visible = false; pot.add(potLiquid);
-pot.children.forEach(m => m.material.side = THREE.DoubleSide);
+pot.children.forEach(m => { m.material.side = THREE.DoubleSide; m.castShadow = true; });
 const potHit = new THREE.Mesh(new THREE.CylinderGeometry(0.28,0.28,0.4,12), new THREE.MeshBasicMaterial({visible:false}));
 pot.add(potHit);
-pot.position.set(1.0, TOP+0.2, COUNTER_Z);
+pot.position.set(1.2, TOP+0.2, COUNTER_Z);
 pot.userData = {kind:'pot', contents:[], cooking:0};
 scene.add(pot); interactables.push(pot);
 
 const contentsGroup = new THREE.Group(); pot.add(contentsGroup);
 const steam = [];
-for (let i=0;i<4;i++){
+for (let i=0;i<5;i++){
   const s = new THREE.Mesh(new THREE.SphereGeometry(0.05,10,8), new THREE.MeshBasicMaterial({color:0xffffff, transparent:true, opacity:0.0}));
-  s.userData.o = i/4; pot.add(s); steam.push(s);
+  s.userData.o = i/5; pot.add(s); steam.push(s);
 }
 
 const plate = new THREE.Group();
-plate.add(new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.2,0.03,28), M(0xffffff,{roughness:0.2})));
-plate.position.set(1.65, TOP+0.04, COUNTER_Z);
+plate.add(new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.2,0.03,32), M(0xffffff,{roughness:0.2})));
+plate.position.set(1.8, TOP+0.04, COUNTER_Z);
 plate.userData = {kind:'plate'};
 scene.add(plate); interactables.push(plate);
+
 const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.7,0.22), new THREE.MeshBasicMaterial({color:0xffd54f}));
-sign.position.set(1.65, 1.5, COUNTER_Z-0.4); scene.add(sign);
+sign.position.set(1.8, 1.5, COUNTER_Z-0.4); scene.add(sign);
 {
   const cv = document.createElement('canvas'); cv.width = 256; cv.height = 80;
   const x = cv.getContext('2d'); x.fillStyle = '#ffd54f'; x.fillRect(0,0,256,80);
@@ -211,28 +246,61 @@ sign.position.set(1.65, 1.5, COUNTER_Z-0.4); scene.add(sign);
 }
 
 const bin = new THREE.Group();
-bin.add(new THREE.Mesh(new THREE.CylinderGeometry(0.28,0.22,0.6,20,1,true), M(0x4a5a6a,{side:THREE.DoubleSide})));
-bin.position.set(-1.9, 0.3, -0.9);
+bin.add(new THREE.Mesh(new THREE.CylinderGeometry(0.28,0.22,0.6,24,1,true), M(0x4a5a6a,{side:THREE.DoubleSide})));
+bin.position.set(-2.0, 0.3, -0.9);
 bin.userData = {kind:'trash'};
 scene.add(bin); interactables.push(bin);
-bin.children[0].material.side = THREE.DoubleSide;
 
+// ЛЕТАЮЩИЙ РОБОТ-ТЕЛЕВИЗОР (как в Job Simulator)
 const robot = new THREE.Group();
-robot.add(new THREE.Mesh(new RoundedBoxGeometry(0.75,0.95,0.5,4,0.12), M(0xf4f6f8,{roughness:0.3})));
-robot.children[0].position.y = 0.95;
-const head = new THREE.Group();
-head.add(new THREE.Mesh(new THREE.SphereGeometry(0.3,28,20), M(0xf4f6f8,{roughness:0.25})));
+const body = new THREE.Mesh(new RoundedBoxGeometry(0.6,0.45,0.35,4,0.08), M(0x2c3e50,{roughness:0.3, metalness:0.3}));
+body.position.y = 0.8; body.castShadow = true; robot.add(body);
+// Экран
+const screenGeo = new THREE.PlaneGeometry(0.5,0.35);
+const robotCv = document.createElement('canvas'); robotCv.width = 512; robotCv.height = 360;
+const rctx = robotCv.getContext('2d');
+const robotTex = new THREE.CanvasTexture(robotCv); robotTex.colorSpace = THREE.SRGBColorSpace;
+const screenMat = new THREE.MeshBasicMaterial({map:robotTex});
+const robotScreen = new THREE.Mesh(screenGeo, screenMat);
+robotScreen.position.set(0,0.8,0.181); robot.add(robotScreen);
+// Рамка экрана
+const bezel = new THREE.Mesh(new RoundedBoxGeometry(0.66,0.51,0.02,3,0.03), M(0x101820));
+bezel.position.set(0,0.8,0.17); robot.add(bezel);
+// Антенна
+const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.01,0.01,0.2,8), M(0x888888)); ant.position.set(0,1.2,0); robot.add(ant);
+const antB = new THREE.Mesh(new THREE.SphereGeometry(0.04,10,8), new THREE.MeshBasicMaterial({color:0xff5252})); antB.position.set(0,1.32,0); robot.add(antB);
+// Крылышки/манипуляторы
 for (const s of [-1,1]){
-  const e = new THREE.Mesh(new THREE.SphereGeometry(0.06,16,12), new THREE.MeshBasicMaterial({color:0x40e0ff}));
-  e.position.set(s*0.12,0.03,0.26); head.add(e);
-}
-const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.01,0.01,0.2,8), M(0x888888)); ant.position.y = 0.38; head.add(ant);
-const antB = new THREE.Mesh(new THREE.SphereGeometry(0.04,10,8), new THREE.MeshBasicMaterial({color:0xff5252})); antB.position.y = 0.5; head.add(antB);
-head.position.y = 1.78; robot.add(head);
-for (const s of [-1,1]){
-  const a = new THREE.Mesh(new THREE.SphereGeometry(0.1,14,10), M(0xd9dde2)); a.position.set(s*0.48,1.0,0.05); robot.add(a);
+  const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.04,0.2,4,8), M(0xf4f6f8));
+  arm.position.set(s*0.38,0.8,0); arm.castShadow = true; robot.add(arm);
 }
 robot.position.set(0,0,-2.6); scene.add(robot);
+
+function drawRobotFace(mood='normal'){
+  const x = rctx, W = 512, H = 360;
+  x.fillStyle = '#0a1d2a'; x.fillRect(0,0,W,H);
+  // глаза
+  x.fillStyle = '#40e0ff';
+  if (mood === 'happy'){
+    x.beginPath(); x.arc(170,150,45,0,Math.PI*2); x.fill();
+    x.beginPath(); x.arc(342,150,45,0,Math.PI*2); x.fill();
+    x.fillStyle = '#0a1d2a';
+    x.beginPath(); x.arc(170,150,20,0,Math.PI*2); x.fill();
+    x.beginPath(); x.arc(342,150,20,0,Math.PI*2); x.fill();
+    // улыбка
+    x.strokeStyle = '#40e0ff'; x.lineWidth = 12; x.beginPath(); x.arc(256,220,60,0.2*Math.PI,0.8*Math.PI); x.stroke();
+  } else if (mood === 'sad'){
+    x.beginPath(); x.arc(170,150,35,0,Math.PI*2); x.fill();
+    x.beginPath(); x.arc(342,150,35,0,Math.PI*2); x.fill();
+    x.strokeStyle = '#40e0ff'; x.lineWidth = 10; x.beginPath(); x.arc(256,250,60,1.2*Math.PI,1.8*Math.PI); x.stroke();
+  } else {
+    x.beginPath(); x.arc(170,150,40,0,Math.PI*2); x.fill();
+    x.beginPath(); x.arc(342,150,40,0,Math.PI*2); x.fill();
+    x.strokeStyle = '#40e0ff'; x.lineWidth = 10; x.beginPath(); x.moveTo(180,240); x.lineTo(332,240); x.stroke();
+  }
+  robotTex.needsUpdate = true;
+}
+drawRobotFace('normal');
 
 const screenCv = document.createElement('canvas'); screenCv.width = 1024; screenCv.height = 576;
 const sctx = screenCv.getContext('2d');
@@ -247,8 +315,8 @@ let stationIdx = 1;
 const markers = [];
 stationsX.forEach((sx,i) => {
   const g = new THREE.Group();
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.2,0.3,40), new THREE.MeshBasicMaterial({color:0x40e0ff, transparent:true, opacity:0.9, side:THREE.DoubleSide}));
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.3,40), new THREE.MeshBasicMaterial({color:0x40e0ff, transparent:true, opacity:0.2, side:THREE.DoubleSide}));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.2,0.3,48), new THREE.MeshBasicMaterial({color:0x40e0ff, transparent:true, opacity:0.9, side:THREE.DoubleSide}));
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.3,48), new THREE.MeshBasicMaterial({color:0x40e0ff, transparent:true, opacity:0.2, side:THREE.DoubleSide}));
   ring.rotation.x = disc.rotation.x = -Math.PI/2;
   g.add(ring, disc); g.position.set(sx,0.02,-0.55);
   g.userData = {kind:'station', idx:i};
@@ -256,9 +324,19 @@ stationsX.forEach((sx,i) => {
 });
 
 const state = { recipe:null, score:0, say:'Привет! Я JobBot. Смотри на продукт, чтобы взять его.', sayT:0, held:null };
-const VEG = ['tomato','mushroom','carrot','onion'];
+const VEG = ['tomato','mushroom','carrot','onion','pepper','cheese','meat'];
+const RECIPES = [
+  {name:'СУП', base:'water', pool:['tomato','mushroom','carrot','onion']},
+  {name:'РАГУ', base:'water', pool:['pepper','onion','carrot','meat']},
+  {name:'САЛАТ', base:'water', pool:['tomato','pepper','onion','cheese']},
+  {name:'БУРГЕР', base:'water', pool:['meat','cheese','tomato','onion']}
+];
+let currentRecipeName = 'СУП';
+
 function newRecipe(){
-  const pool = VEG.slice().sort(()=>Math.random()-0.5).slice(0,2);
+  const rec = RECIPES[Math.floor(Math.random()*RECIPES.length)];
+  currentRecipeName = rec.name;
+  const pool = rec.pool.slice().sort(()=>Math.random()-0.5).slice(0,2);
   const r = {water:1};
   r[pool[0]] = 1 + Math.floor(Math.random()*2);
   r[pool[1]] = 1;
@@ -278,8 +356,8 @@ function drawScreen(){
   const g = x.createLinearGradient(0,0,0,H); g.addColorStop(0,'#0e3b43'); g.addColorStop(1,'#0a1d2a');
   x.fillStyle = g; x.fillRect(0,0,W,H);
   x.fillStyle = '#40e0ff'; x.font = 'bold 40px system-ui'; x.textAlign = 'left';
-  x.fillText('ЗАКАЗ: СУП', 40, 70);
-  x.textAlign = 'right'; x.fillText('Супов: '+state.score, W-40, 70);
+  x.fillText('ЗАКАЗ: '+currentRecipeName, 40, 70);
+  x.textAlign = 'right'; x.fillText('Блюд: '+state.score, W-40, 70);
   x.textAlign = 'left';
   const have = countContents();
   let row = 0;
@@ -296,7 +374,7 @@ function drawScreen(){
   const extra = Object.entries(have).filter(([t,c]) => c > (state.recipe[t]||0));
   if (extra.length){
     x.fillStyle = '#ff8a80'; x.font = '30px system-ui';
-    x.fillText('Лишнее в кастрюле: ' + extra.map(([t])=>ITEM_DEF[t].ru).join(', '), 60, 150+row*80);
+    x.fillText('Лишнее: ' + extra.map(([t])=>ITEM_DEF[t].ru).join(', '), 60, 150+row*80);
   }
   x.fillStyle = '#ffffff22'; x.fillRect(30, 440, W-60, 110);
   x.fillStyle = '#ffffff'; x.font = '34px system-ui';
@@ -314,10 +392,10 @@ function wrap(x, text, px, py, maxW, lh){
 drawScreen();
 
 function addToPotVisual(type){
-  const colors = {tomato:0xe53935, mushroom:0x8d5a3b, carrot:0xfb8c00, onion:0xf0c36d, water:0x6ec6ff};
-  const m = new THREE.Mesh(new THREE.SphereGeometry(0.05,12,10), M(colors[type]));
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.05,12,10), M(ITEM_DEF[type].color));
   const n = contentsGroup.children.length;
   m.position.set((Math.random()-0.5)*0.22, 0.02+n*0.0, (Math.random()-0.5)*0.22);
+  m.castShadow = true;
   contentsGroup.add(m);
   potLiquid.visible = true;
 }
@@ -333,21 +411,20 @@ function pick(root){
   root.parent && root.parent.remove(root);
   camera.add(root);
   root.position.set(0.18,-0.32,-0.7); root.rotation.set(0,0,0);
-  root.traverse(m => { if (m.isMesh && m.material.emissive) m.material.emissive.setRGB(0,0,0); });
   state.held = root;
   beep(700,0.08);
   if (root.userData.slot){
     const s = root.userData.slot; root.userData.slot = null;
     setTimeout(() => spawnSlot(s), 500);
   }
-  say(root.userData.kind==='can' ? 'Отнеси банку к окошку выдачи справа.' : 'Теперь посмотри на кастрюлю, чтобы положить.');
+  say(root.userData.kind==='can' ? 'Отнеси блюдо к окошку выдачи справа.' : 'Теперь посмотри на кастрюлю, чтобы положить.');
 }
 function dropInPot(){
   const h = state.held; if (!h) return;
   pot.userData.contents.push(h.userData.type);
   addToPotVisual(h.userData.type);
   camera.remove(h); state.held = null;
-  beep(440,0.1,'triangle');
+  beep(440,0.1,'triangle'); noise(0.08,0.03);
   const have = countContents(), ok = Object.entries(state.recipe).every(([t,n]) => (have[t]||0) >= n);
   say(ok ? 'Всё по рецепту! Посмотри на кастрюлю, чтобы сварить.' : 'Хорошо! Что ещё нужно по рецепту?');
 }
@@ -360,7 +437,8 @@ function emptyPot(){
   clearPot(); beep(250,0.15,'sawtooth',0.05); say('Кастрюля пустая. Начинай заново.'); drawScreen();
 }
 function startCook(){
-  pot.userData.cooking = 2.2; beep(520,0.2,'square',0.04); say('Варим…');
+  pot.userData.cooking = 2.2; beep(520,0.2,'square',0.04); noise(0.4,0.03); say('Варим…');
+  drawRobotFace('normal');
 }
 function finishCook(){
   const have = countContents();
@@ -369,16 +447,18 @@ function finishCook(){
   clearPot();
   if (exact){
     const can = new THREE.Group();
-    can.add(new THREE.Mesh(new THREE.CylinderGeometry(0.07,0.07,0.14,20), M(0xd32f2f,{metalness:0.4, roughness:0.35})));
-    const lab = new THREE.Mesh(new THREE.CylinderGeometry(0.0715,0.0715,0.07,20), M(0xffffff)); lab.position.y = 0.0; can.add(lab);
+    can.add(new THREE.Mesh(new THREE.CylinderGeometry(0.07,0.07,0.14,24), M(0xd32f2f,{metalness:0.4, roughness:0.35})));
+    const lab = new THREE.Mesh(new THREE.CylinderGeometry(0.0715,0.0715,0.07,24), M(0xffffff)); lab.position.y = 0.0; can.add(lab);
     can.children.forEach(m => m.position.y += 0.07);
     can.position.set(0.6, TOP+0.025, COUNTER_Z+0.2);
     can.userData = {kind:'can'};
     scene.add(can); interactables.push(can);
     beep(880,0.2); setTimeout(()=>beep(1175,0.25),150);
-    say('Суп готов! Возьми банку и отнеси к окошку выдачи.', 8);
+    drawRobotFace('happy');
+    say(currentRecipeName+' готов! Возьми банку и отнеси к окошку выдачи.', 8);
   } else {
     beep(180,0.3,'sawtooth',0.06);
+    drawRobotFace('sad');
     say('Это не по рецепту. Кастрюля очищена, попробуй ещё раз.', 6);
   }
   drawScreen();
@@ -390,6 +470,7 @@ function deliver(){
   state.score++; happy = 1.2;
   beep(1046,0.15); setTimeout(()=>beep(1318,0.2),120); setTimeout(()=>beep(1568,0.3),260);
   newRecipe();
+  drawRobotFace('happy');
   say('Ммм! Как у мамы! Новый заказ на экране.', 7);
 }
 function goStation(i){ stationIdx = i; beep(600,0.06,'triangle'); }
@@ -617,7 +698,7 @@ document.addEventListener('fullscreenchange', () => { if (stereo && !arSession &
 let arSession = null, arRef = null, arGL = null, arTracking = false;
 $('ar').onclick = async () => {
   if (!navigator.xr || !navigator.xr.isSessionSupported){
-    alert('WebXR не поддерживается. Нужен Chrome на Android с ARCore. В Safari на iPhone WebXR нет.'); return;
+    alert('WebXR не поддерживается. Нужен Chrome на Android с ARCore.'); return;
   }
   let ok = false;
   try{ ok = await navigator.xr.isSessionSupported('immersive-ar'); }catch(e){}
@@ -630,7 +711,7 @@ $('ar').onclick = async () => {
     s.updateRenderState({baseLayer:new XRWebGLLayer(s, arGL)});
     arRef = await s.requestReferenceSpace('local');
     s.addEventListener('end', () => {
-      arSession = null; arTracking = false; arRef = null;
+      arSession = null; arTracking = false; arRef = null; arStartPos = null;
       camera.position.set(0,1.6,0); camera.quaternion.identity();
       stereo = false; document.body.classList.remove('stereo');
     });
@@ -638,6 +719,9 @@ $('ar').onclick = async () => {
     s.requestAnimationFrame(onXRFrame);
   }catch(err){ alert('Не удалось запустить 6DoF: ' + err.message); }
 };
+
+// Исправление уноса назад
+let arStartPos = null;
 function onXRFrame(t, frame){
   const s = frame.session;
   s.requestAnimationFrame(onXRFrame);
@@ -646,12 +730,14 @@ function onXRFrame(t, frame){
   const pose = frame.getViewerPose(arRef);
   if (pose){
     const p = pose.transform.position, o = pose.transform.orientation;
-    camera.position.set(p.x, 1.4+p.y, p.z);
+    if (!arStartPos) arStartPos = p.clone();
+    camera.position.set(p.x - arStartPos.x, 1.4 + (p.y - arStartPos.y), p.z - arStartPos.z);
     camera.quaternion.set(o.x,o.y,o.z,o.w);
     arTracking = true;
   }
   tick(t, true);
 }
+
 if (navigator.xr && navigator.xr.isSessionSupported){
   navigator.xr.isSessionSupported('immersive-vr').then(ok => {
     if (ok) $('app').appendChild(VRButton.createButton(renderer));
@@ -701,9 +787,10 @@ function tick(now, fromXR){
     m.position.z = -0.55;
   });
 
-  robot.lookAt(camera.getWorldPosition(new THREE.Vector3()).setY(0.9));
-  head.position.y = 1.78 + Math.sin(time*1.8)*0.015;
-  if (happy > 0){ happy -= dt; robot.position.y = Math.abs(Math.sin(time*10))*0.12; if (happy <= 0) robot.position.y = 0; }
+  // Робот-телевизор парит и смотрит на игрока
+  robot.lookAt(camera.getWorldPosition(new THREE.Vector3()).setY(0.8));
+  robot.position.y = Math.sin(time*1.8)*0.05;
+  if (happy > 0){ happy -= dt; robot.position.y += Math.abs(Math.sin(time*12))*0.15; if (happy <= 0) drawRobotFace('normal'); }
 
   if (state.sayT > 0){ state.sayT -= dt; if (state.sayT <= 0){ state.say = 'Смотри на предмет, чтобы выбрать.'; drawScreen(); } }
 
