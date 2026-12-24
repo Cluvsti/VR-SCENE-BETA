@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Meta Quest 3 — 3DoF</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b0d12;font-family:system-ui,sans-serif;touch-action:none}
+  canvas{display:block}
+  #ui{position:fixed;left:0;right:0;bottom:18px;display:flex;gap:10px;justify-content:center;z-index:5}
+  button{background:#1c2230;color:#fff;border:1px solid #3a4560;border-radius:12px;padding:12px 18px;font-size:15px}
+  #info{position:fixed;top:12px;left:0;right:0;text-align:center;color:#8d97b0;font-size:13px;z-index:5}
+</style>
+</head>
+<body>
+<div id="info">Meta Quest 3 · 3DoF</div>
+<div id="ui">
+  <button id="gyro">Включить гироскоп</button>
+  <button id="center">Центр</button>
+</div>
+
+<script type="importmap">
+{"imports":{
+ "three":"https://unpkg.com/three@0.160.0/build/three.module.js",
+ "three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"
+}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0d12);
+
+const camera = new THREE.PerspectiveCamera(45, innerWidth/innerHeight, 0.1, 100);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const key = new THREE.DirectionalLight(0xffffff, 1.2);
+key.position.set(3,4,5); scene.add(key);
+
+const white = new THREE.MeshPhysicalMaterial({color:0xe9eaec, roughness:0.45, clearcoat:0.3});
+const black = new THREE.MeshPhysicalMaterial({color:0x0a0a0c, roughness:0.15, metalness:0.2, clearcoat:1});
+const grey  = new THREE.MeshStandardMaterial({color:0xcfd1d4, roughness:0.9});
+const lens  = new THREE.MeshPhysicalMaterial({color:0x05060a, roughness:0.05, metalness:0.6, clearcoat:1});
+const foam  = new THREE.MeshStandardMaterial({color:0x17181b, roughness:1});
+
+const headset = new THREE.Group();
+scene.add(headset);
+
+const shell = new THREE.Mesh(new RoundedBoxGeometry(3.2,1.55,1.5,8,0.5), white);
+headset.add(shell);
+
+const face = new THREE.Mesh(new RoundedBoxGeometry(3.0,1.35,0.12,6,0.45), black);
+face.position.z = 0.76; headset.add(face);
+
+function pill(x,y,w,h){
+  const g = new THREE.Mesh(new RoundedBoxGeometry(w,h,0.06,4,Math.min(w,h)/2.2), lens);
+  g.position.set(x,y,0.83); headset.add(g);
+}
+for (const s of [-1,1]){
+  pill(s*1.18, 0.05, 0.26, 0.62);
+  pill(s*0.78, 0.05, 0.2, 0.5);
+  for (const dy of [-0.18,0.18]){
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.045,24), new THREE.MeshBasicMaterial({color:0x1a1f2e}));
+    dot.position.set(s*1.18, 0.05+dy, 0.865); headset.add(dot);
+  }
+}
+pill(0,0.02,0.4,0.22);
+const led = new THREE.Mesh(new THREE.CircleGeometry(0.02,16), new THREE.MeshBasicMaterial({color:0x66ccff}));
+led.position.set(0,0.02,0.865); headset.add(led);
+
+const pad = new THREE.Mesh(new RoundedBoxGeometry(2.9,1.25,0.25,6,0.3), foam);
+pad.position.z = -0.8; headset.add(pad);
+
+const strap = new THREE.Mesh(new THREE.TorusGeometry(1.75,0.12,12,64,Math.PI), grey);
+strap.scale.set(1,1,1.3);
+strap.rotation.set(Math.PI/2,0,Math.PI/2);
+strap.position.set(0,0.1,-1.0);
+headset.add(strap);
+
+const topStrap = new THREE.Mesh(new RoundedBoxGeometry(0.28,0.1,2.4,3,0.05), grey);
+topStrap.position.set(0,0.82,-0.9); topStrap.rotation.x = -0.1; headset.add(topStrap);
+for (const s of [-1,1]){
+  const side = new THREE.Mesh(new RoundedBoxGeometry(0.2,0.3,1.8,3,0.08), grey);
+  side.position.set(s*1.7,0,-1.0); headset.add(side);
+}
+
+const D = 7;
+const qDev = new THREE.Quaternion();
+const qOffset = new THREE.Quaternion();
+let gyroOn = false, hasData = false;
+let dragYaw = 0.5, dragPitch = 0.15;
+
+const q1 = new THREE.Quaternion(-Math.sqrt(0.5),0,0,Math.sqrt(0.5));
+const zAxis = new THREE.Vector3(0,0,1);
+const eul = new THREE.Euler();
+const qTmp = new THREE.Quaternion();
+
+function onOrient(e){
+  if (e.alpha == null) return;
+  hasData = true;
+  const a = THREE.MathUtils.degToRad(e.alpha);
+  const b = THREE.MathUtils.degToRad(e.beta);
+  const g = THREE.MathUtils.degToRad(e.gamma);
+  const o = THREE.MathUtils.degToRad(screen.orientation ? screen.orientation.angle : (window.orientation||0));
+  eul.set(b, a, -g, 'YXZ');
+  qDev.setFromEuler(eul);
+  qDev.multiply(q1);
+  qDev.multiply(qTmp.setFromAxisAngle(zAxis, -o));
+}
+
+document.getElementById('gyro').onclick = async () => {
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' &&
+        typeof DeviceOrientationEvent.requestPermission === 'function') {
+      const r = await DeviceOrientationEvent.requestPermission();
+      if (r !== 'granted') { alert('Доступ к датчикам не разрешён'); return; }
+    }
+    window.addEventListener('deviceorientation', onOrient, true);
+    gyroOn = true;
+    document.getElementById('gyro').textContent = 'Гироскоп включён';
+    setTimeout(()=>{ if(!hasData) alert('Датчики не отвечают. Нужен HTTPS и телефон с гироскопом.'); }, 1500);
+  } catch(err){ alert('Ошибка: ' + err.message); }
+};
+
+document.getElementById('center').onclick = () => {
+  if (gyroOn && hasData) qOffset.copy(qDev).invert();
+  dragYaw = 0.5; dragPitch = 0.15;
+};
+
+let last = null;
+addEventListener('pointerdown', e => last = {x:e.clientX, y:e.clientY});
+addEventListener('pointerup', () => last = null);
+addEventListener('pointermove', e => {
+  if (!last || gyroOn) return;
+  dragYaw   -= (e.clientX - last.x) * 0.008;
+  dragPitch -= (e.clientY - last.y) * 0.008;
+  dragPitch = Math.max(-1.4, Math.min(1.4, dragPitch));
+  last = {x:e.clientX, y:e.clientY};
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const qView = new THREE.Quaternion();
+renderer.setAnimationLoop(t => {
+  if (gyroOn && hasData) {
+    qView.copy(qOffset).multiply(qDev);
+    camera.quaternion.copy(qView);
+    camera.position.set(0,0,D).applyQuaternion(qView);
+  } else {
+    qView.setFromEuler(new THREE.Euler(dragPitch, dragYaw, 0, 'YXZ'));
+    camera.quaternion.copy(qView);
+    camera.position.set(0,0,D).applyQuaternion(qView);
+    headset.rotation.y = Math.sin(t*0.0004)*0.05;
+  }
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
